@@ -323,6 +323,32 @@
                         </div>
                     </div>
 
+                    <div class="form-card" id="cardAlterarEmail">
+                        <div class="form-card-header">
+                            <h2>Alterar Email</h2>
+                        </div>
+                        <div class="form-card-body">
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label for="novoEmail">Novo Email *</label>
+                                    <input type="email" id="novoEmail" placeholder="novo@email.com" autocomplete="email">
+                                </div>
+                                <div class="form-group">
+                                    <label for="senhaAtualEmail">Senha Atual *</label>
+                                    <input type="password" id="senhaAtualEmail" placeholder="Digite sua senha atual" autocomplete="current-password">
+                                </div>
+                            </div>
+                            <p class="hint" style="margin-top:0.5rem">Depois de confirmar, enviamos um link pro email novo — sua conta continua usando o email atual até você clicar nesse link.</p>
+                        </div>
+                        <div class="form-card-footer">
+                            <div>
+                                <div class="msg-success" id="msgEmailSuccess">Link de confirmação enviado! Confira o email novo.</div>
+                                <div class="msg-error" id="msgEmailError"></div>
+                            </div>
+                            <button class="btn-save" id="btnAlterarEmail">Alterar Email</button>
+                        </div>
+                    </div>
+
                     <div class="form-card" id="cardAlterarSenha">
                         <div class="form-card-header">
                             <h2>Alterar Senha</h2>
@@ -362,7 +388,7 @@
         import { formatCPF, formatPhone, validateCPF, removeCPFFormat, removePhoneFormat, applyMask } from '../assets/js/utils.js';
         import { auth, db } from '../firebase-config.js';
         import {
-            EmailAuthProvider, reauthenticateWithCredential, updatePassword
+            EmailAuthProvider, reauthenticateWithCredential, updatePassword, verifyBeforeUpdateEmail
         } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js';
         import {
             collection, getDocs, query, where, orderBy, doc, updateDoc
@@ -436,7 +462,7 @@
 
         checkAuth().then(async user => {
             if (!user) { window.location.href = '../login.html'; return; }
-            loadPerfil(user.uid);
+            loadPerfil(user);
             verificarProvedorSenha(user);
         });
 
@@ -448,11 +474,17 @@
                     <div class="form-card-body">
                         <p class="hint">Sua conta usa login do Google — a senha é gerenciada pelo Google e não pode ser alterada aqui.</p>
                     </div>`;
+                document.getElementById('cardAlterarEmail').innerHTML = `
+                    <div class="form-card-header"><h2>Alterar Email</h2></div>
+                    <div class="form-card-body">
+                        <p class="hint">Sua conta usa login do Google — o email é o da sua conta Google e não pode ser alterado aqui.</p>
+                    </div>`;
             }
         }
 
-        async function loadPerfil(uid) {
+        async function loadPerfil(user) {
             try {
+                const uid = user.uid;
                 const q = query(collection(db, 'users'), where('uid', '==', uid));
                 const snap = await getDocs(q);
 
@@ -460,6 +492,16 @@
 
                 userDocId = snap.docs[0].id;
                 const u = snap.docs[0].data();
+
+                // O email só muda de verdade no Firebase Auth depois que a pessoa clica no link
+                // de confirmação enviado pro email novo — se já confirmou (auth.email != o que
+                // está salvo aqui), sincroniza o perfil com o que já valeu.
+                if (user.email && user.email !== u.email) {
+                    u.email = user.email;
+                    updateDoc(doc(db, 'users', userDocId), { email: user.email, updatedAt: new Date() }).catch(err => {
+                        console.error('Erro ao sincronizar email:', err);
+                    });
+                }
 
                 const inicial = (u.fullName || u.email || '?')[0].toUpperCase();
                 document.getElementById('avatarCircle').textContent = inicial;
@@ -633,6 +675,60 @@
 
         function showSenhaError(msg) {
             const el = document.getElementById('msgSenhaError');
+            el.textContent = msg;
+            el.style.display = 'block';
+            setTimeout(() => el.style.display = 'none', 4000);
+        }
+
+        document.getElementById('btnAlterarEmail').addEventListener('click', async () => {
+            const novoEmail    = document.getElementById('novoEmail').value.trim();
+            const senhaAtual   = document.getElementById('senhaAtualEmail').value;
+
+            if (!novoEmail || !senhaAtual) { showEmailError('Preencha todos os campos'); return; }
+            const user = auth.currentUser;
+            if (novoEmail.toLowerCase() === (user.email || '').toLowerCase()) {
+                showEmailError('Esse já é o seu email atual');
+                return;
+            }
+
+            const btn = document.getElementById('btnAlterarEmail');
+            btn.disabled = true;
+            btn.textContent = 'Enviando...';
+
+            try {
+                const credential = EmailAuthProvider.credential(user.email, senhaAtual);
+                await reauthenticateWithCredential(user, credential);
+                await verifyBeforeUpdateEmail(user, novoEmail);
+
+                document.getElementById('novoEmail').value = '';
+                document.getElementById('senhaAtualEmail').value = '';
+                showEmailSuccess();
+            } catch (err) {
+                if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+                    showEmailError('Senha atual incorreta');
+                } else if (err.code === 'auth/email-already-in-use') {
+                    showEmailError('Esse email já está em uso por outra conta');
+                } else if (err.code === 'auth/invalid-email') {
+                    showEmailError('Email inválido');
+                } else if (err.code === 'auth/too-many-requests') {
+                    showEmailError('Muitas tentativas. Tente novamente mais tarde.');
+                } else {
+                    showEmailError('Erro ao alterar email: ' + err.message);
+                }
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Alterar Email';
+            }
+        });
+
+        function showEmailSuccess() {
+            const el = document.getElementById('msgEmailSuccess');
+            el.style.display = 'block';
+            setTimeout(() => el.style.display = 'none', 6000);
+        }
+
+        function showEmailError(msg) {
+            const el = document.getElementById('msgEmailError');
             el.textContent = msg;
             el.style.display = 'block';
             setTimeout(() => el.style.display = 'none', 4000);

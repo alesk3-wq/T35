@@ -532,6 +532,10 @@
                 <button type="button" class="btn-close" id="btnCloseEditar">&times;</button>
             </div>
             <div class="form-group">
+                <label for="editarNome">Nome</label>
+                <input type="text" id="editarNome" placeholder="Nome completo">
+            </div>
+            <div class="form-group">
                 <label for="editarEmpresa">Empresa</label>
                 <select id="editarEmpresa">
                     <option value="">Carregando...</option>
@@ -805,6 +809,7 @@
         function abrirEditarModal(item) {
             itemEmEdicao = item;
             document.getElementById('editarModalTitulo').textContent = `Editar ${item.nome}`;
+            document.getElementById('editarNome').value = item.nome || '';
             carregarSelectAuxiliar('empresas', 'editarEmpresa', item.empresa || '');
             carregarSelectAuxiliar('equipes', 'editarEquipe', item.equipe || '');
             carregarSelectAuxiliar('atuacoes', 'editarAtuacao', item.atuacao || '');
@@ -817,6 +822,9 @@
 
         document.getElementById('btnSalvarEditar').addEventListener('click', async () => {
             if (!itemEmEdicao) return;
+            const novoNome = document.getElementById('editarNome').value.trim();
+            if (!novoNome) { showError('O nome não pode ficar em branco'); return; }
+
             const btn = document.getElementById('btnSalvarEditar');
             btn.disabled = true;
             try {
@@ -827,11 +835,11 @@
                     postoAtuacao: document.getElementById('editarPosto').value || null,
                     updatedAt: serverTimestamp()
                 };
-                await updateDoc(doc(db, 'funcionariosAutorizados', itemEmEdicao.cpf), dados);
+                await updateDoc(doc(db, 'funcionariosAutorizados', itemEmEdicao.cpf), { ...dados, nome: novoNome });
                 if (itemEmEdicao.userDocId) {
-                    await updateDoc(doc(db, 'users', itemEmEdicao.userDocId), dados);
+                    await updateDoc(doc(db, 'users', itemEmEdicao.userDocId), { ...dados, fullName: novoNome });
                 }
-                showSuccess(`Dados de ${itemEmEdicao.nome} atualizados com sucesso!`);
+                showSuccess(`Dados de ${novoNome} atualizados com sucesso!`);
                 editarModal.classList.remove('active');
                 await loadData();
             } catch (err) {
@@ -891,12 +899,23 @@
         document.getElementById('btnCancelImport').addEventListener('click', () => importModal.classList.remove('active'));
         importModal.addEventListener('click', (e) => { if (e.target === importModal) importModal.classList.remove('active'); });
 
-        document.getElementById('csvFile').addEventListener('change', (e) => {
+        async function lerArquivoTexto(file) {
+            const buffer = await file.arrayBuffer();
+            try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+            } catch {
+                // Não é UTF-8 válido — provavelmente é ANSI/Windows-1252 (padrão do Excel no
+                // Windows quando salva como "CSV" comum, sem escolher "CSV UTF-8"). Forçar UTF-8
+                // nesse caso corrompe todo acento em "�" de forma irreversível — daí o fallback.
+                return new TextDecoder('windows-1252').decode(buffer);
+            }
+        }
+
+        document.getElementById('csvFile').addEventListener('change', async (e) => {
             const file = e.target.files[0];
             if (!file) return;
-            const reader = new FileReader();
-            reader.onload = (ev) => processarImportacao(ev.target.result);
-            reader.readAsText(file, 'UTF-8');
+            const texto = await lerArquivoTexto(file);
+            processarImportacao(texto);
         });
 
         function processarImportacao(texto) {

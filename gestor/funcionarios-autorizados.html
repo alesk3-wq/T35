@@ -198,8 +198,8 @@
             </div>
 
             <div id="semEquipeAviso" class="aviso-sem-equipe" style="display:none">
-                Sua Atuação ainda não está configurada no seu perfil.
-                Fale com o administrador ou ajuste em Funcionários Autorizados para começar a ver os candidatos da sua área.
+                Você ainda não tem nenhuma Atuação configurada no seu acesso de Gestor.
+                Fale com o administrador para liberar as Atuações que você deve acompanhar em Usuários.
             </div>
 
             <div id="conteudoLista">
@@ -296,7 +296,8 @@
         document.getElementById('btnMenu').addEventListener('click', toggleSidebar);
         document.getElementById('btnLogout').addEventListener('click', handleLogout);
 
-        let minhaAtuacao = null;
+        let minhasAtuacoes = [];
+        let minhasPostos = [];
         let listaCompleta = [];
 
         onAuthStateChanged(auth, async (user) => {
@@ -313,8 +314,9 @@
                 return;
             }
 
-            minhaAtuacao = userData.atuacao || null;
-            if (!minhaAtuacao) {
+            minhasAtuacoes = userData.gestorAtuacoes || [];
+            minhasPostos = userData.gestorPostos || [];
+            if (minhasAtuacoes.length === 0) {
                 document.getElementById('semEquipeAviso').style.display = 'block';
                 document.getElementById('conteudoLista').style.display = 'none';
                 return;
@@ -341,10 +343,13 @@
                     const item = d.data();
                     const userVinculado = usersByCpf.get(d.id);
                     const atuacao = userVinculado?.atuacao ?? item.atuacao ?? null;
-                    // Entra na lista do gestor quem ainda não tem Atuação nenhuma (pra ele poder
-                    // atribuir à própria Atuação) ou quem já é da Atuação dele — inclusive
+                    const posto = userVinculado?.postoAtuacao ?? item.postoAtuacao ?? null;
+                    // Entra na lista do gestor quem ainda não tem Atuação/Posto definido (pra ele
+                    // poder atribuir) ou quem já bate com as listas liberadas pra ele — inclusive
                     // quem ainda não se cadastrou (funciona como "reserva" pro dia que cadastrar).
-                    const visivel = !atuacao || atuacao === minhaAtuacao;
+                    const atuacaoOk = !atuacao || minhasAtuacoes.includes(atuacao);
+                    const postoOk = !posto || minhasPostos.length === 0 || minhasPostos.includes(posto);
+                    const visivel = atuacaoOk && postoOk;
                     if (!visivel) return;
 
                     listaCompleta.push({
@@ -354,7 +359,7 @@
                         empresa: userVinculado?.empresa ?? item.empresa ?? null,
                         equipe: userVinculado?.equipe ?? item.equipe ?? null,
                         atuacao,
-                        posto: userVinculado?.postoAtuacao ?? item.postoAtuacao ?? null,
+                        posto,
                         cadastrado: !!userVinculado,
                         userDocId: userVinculado?._docId || null
                     });

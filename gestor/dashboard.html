@@ -217,8 +217,8 @@
             </div>
 
             <div id="semEquipeAviso" class="aviso-sem-equipe" style="display:none">
-                Sua Atuação ainda não está configurada no seu perfil.
-                Fale com o administrador ou ajuste em Funcionários Autorizados para começar a ver os candidatos da sua área.
+                Você ainda não tem nenhuma Atuação configurada no seu acesso de Gestor.
+                Fale com o administrador para liberar as Atuações que você deve acompanhar em Usuários.
             </div>
 
             <div id="conteudoRelatorio">
@@ -250,7 +250,10 @@
                 </div>
 
                 <div class="insc-filters">
-                    <input type="text" id="inscBusca" placeholder="Buscar por candidato ou curso...">
+                    <select id="inscCursoFiltro">
+                        <option value="">Selecione um curso...</option>
+                    </select>
+                    <input type="text" id="inscBusca" placeholder="Buscar por candidato...">
                     <select id="inscStatusFiltro">
                         <option value="">Todos os status</option>
                         <option value="apto">Apto</option>
@@ -315,7 +318,8 @@
         document.getElementById('btnMenu').addEventListener('click', toggleSidebar);
         document.getElementById('btnLogout').addEventListener('click', handleLogout);
 
-        let minhaAtuacao = null;
+        let minhasAtuacoes = [];
+        let minhasPostos = [];
         let todasInscricoes = [];
 
         onAuthStateChanged(auth, async (user) => {
@@ -332,8 +336,9 @@
                 return;
             }
 
-            minhaAtuacao = userData.atuacao || null;
-            if (!minhaAtuacao) {
+            minhasAtuacoes = userData.gestorAtuacoes || [];
+            minhasPostos = userData.gestorPostos || [];
+            if (minhasAtuacoes.length === 0) {
                 document.getElementById('semEquipeAviso').style.display = 'block';
                 document.getElementById('conteudoRelatorio').style.display = 'none';
                 return;
@@ -349,18 +354,21 @@
         };
 
         function getInscricoesFiltradas() {
+            const cursoId = document.getElementById('inscCursoFiltro').value;
+            if (!cursoId) return [];
+
             const busca   = document.getElementById('inscBusca').value.toLowerCase();
             const status  = document.getElementById('inscStatusFiltro').value;
             const equipe  = document.getElementById('inscEquipeFiltro').value;
             const posto   = document.getElementById('inscPostoFiltro').value;
 
             return todasInscricoes.filter(i => {
-                const atuacaoBaseOk = i._atuacao === minhaAtuacao;
+                const cursoOk   = i.cursoId === cursoId;
                 const nomeOk    = !busca   || i._nome.includes(busca) || i._curso.includes(busca);
                 const statusOk  = !status  || i.status === status;
                 const equipeOk  = !equipe  || i._equipe === equipe;
                 const postoOk   = !posto   || i._posto === posto;
-                return atuacaoBaseOk && nomeOk && statusOk && equipeOk && postoOk;
+                return cursoOk && dentroDoEscopo(i) && nomeOk && statusOk && equipeOk && postoOk;
             });
         }
 
@@ -374,6 +382,14 @@
         }
 
         function renderInscricoes() {
+            const cursoId = document.getElementById('inscCursoFiltro').value;
+            if (!cursoId) {
+                renderResumoInscricoes([]);
+                document.getElementById('inscricoesList').innerHTML =
+                    '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary)">Selecione um curso</td></tr>';
+                return;
+            }
+
             const filtradas = getInscricoesFiltradas();
             renderResumoInscricoes(filtradas);
             const tbody = document.getElementById('inscricoesList');
@@ -391,10 +407,16 @@
                 : '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary);padding:2rem">Nenhuma inscrição encontrada</td></tr>';
         }
 
+        function dentroDoEscopo(i) {
+            const atuacaoOk = minhasAtuacoes.includes(i._atuacao);
+            const postoOk = minhasPostos.length === 0 || minhasPostos.includes(i._posto);
+            return atuacaoOk && postoOk;
+        }
+
         function popularFiltrosEquipePosto() {
             const equipes = [...new Set(
                 todasInscricoes
-                    .filter(i => i._atuacao === minhaAtuacao)
+                    .filter(dentroDoEscopo)
                     .map(i => i._equipe)
                     .filter(e => e && e !== '—')
             )].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -408,7 +430,7 @@
 
             const postos = [...new Set(
                 todasInscricoes
-                    .filter(i => i._atuacao === minhaAtuacao)
+                    .filter(dentroDoEscopo)
                     .map(i => i._posto)
                     .filter(p => p && p !== '—')
             )].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -419,6 +441,26 @@
                 opt.value = nome; opt.textContent = nome;
                 postoSel.appendChild(opt);
             });
+        }
+
+        function iconStatusCurso(status) {
+            return { ativo: '🟢', inativo: '🔴', cancelado: '🔴', concluido: '⚪' }[status] || '⚪';
+        }
+
+        function popularFiltroCurso(cursosMap) {
+            const sel = document.getElementById('inscCursoFiltro');
+            const cursoIdsNoEscopo = [...new Set(todasInscricoes.filter(dentroDoEscopo).map(i => i.cursoId))];
+            const cursos = cursoIdsNoEscopo
+                .map(id => ({ id, ...cursosMap[id] }))
+                .filter(c => c.titulo)
+                .sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR'));
+            cursos.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                opt.textContent = `${iconStatusCurso(c.status)} ${c.titulo}`;
+                sel.appendChild(opt);
+            });
+            document.getElementById('inscCursoFiltro').addEventListener('change', renderInscricoes);
         }
 
         async function loadInscricoesEquipe() {
@@ -453,6 +495,7 @@
                 });
 
                 popularFiltrosEquipePosto();
+                popularFiltroCurso(cursosMap);
 
                 document.getElementById('inscBusca').addEventListener('input', renderInscricoes);
                 document.getElementById('inscStatusFiltro').addEventListener('change', renderInscricoes);
@@ -524,6 +567,7 @@
 
         document.getElementById('btnExportInscricoes').addEventListener('click', () => {
             const btn = document.getElementById('btnExportInscricoes');
+            if (!document.getElementById('inscCursoFiltro').value) return;
             btnLoading(btn, true);
             try {
                 const status = document.getElementById('inscStatusFiltro').value;
@@ -545,6 +589,7 @@
 
         document.getElementById('btnExportInscricoesExcel').addEventListener('click', () => {
             const btn = document.getElementById('btnExportInscricoesExcel');
+            if (!document.getElementById('inscCursoFiltro').value) return;
             btnLoadingXlsx(btn, true);
             try {
                 const filtradas = getInscricoesFiltradas();

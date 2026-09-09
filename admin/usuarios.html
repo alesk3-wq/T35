@@ -419,6 +419,20 @@
                         Marque mais de um para o usuário escolher o perfil ao logar.
                     </p>
                 </div>
+                <div class="form-group" id="gestorAtuacoesSection" style="display:none">
+                    <label>Atuações que acompanha</label>
+                    <div id="gestorAtuacoesList" style="display:flex;gap:1.25rem;margin-top:0.4rem;flex-wrap:wrap"></div>
+                    <p style="font-size:12px;color:var(--text-secondary);margin:0.4rem 0 0">
+                        O gestor só verá candidatos vinculados a estas Atuações. Nenhuma marcada = não vê ninguém.
+                    </p>
+                </div>
+                <div class="form-group" id="gestorPostosSection" style="display:none">
+                    <label>Postos que acompanha</label>
+                    <div id="gestorPostosList" style="display:flex;gap:1.25rem;margin-top:0.4rem;flex-wrap:wrap"></div>
+                    <p style="font-size:12px;color:var(--text-secondary);margin:0.4rem 0 0">
+                        Filtro extra dentro das Atuações acima. Nenhum marcado = vê todos os postos.
+                    </p>
+                </div>
                 <div class="form-group">
                     <label>CPF</label>
                     <input type="text" id="editCpf">
@@ -562,6 +576,9 @@
             document.getElementById('btnEnviarAssinatura').style.display = 'none';
             atualizarSecaoAssinatura();
             renderAssinaturaAtual();
+            carregarCheckboxesGestor('atuacoes', 'gestorAtuacoesList', 'chk-gestor-atuacao', user.gestorAtuacoes || []);
+            carregarCheckboxesGestor('postosAtuacao', 'gestorPostosList', 'chk-gestor-posto', user.gestorPostos || []);
+            atualizarSecaoGestor();
             document.getElementById('editModal').classList.add('active');
         }
 
@@ -585,6 +602,47 @@
         document.querySelectorAll('.chk-perfil').forEach(chk =>
             chk.addEventListener('change', atualizarSecaoAssinatura)
         );
+
+        // ── Escopo do Gestor (Atuações + Postos) ────────────────────────────
+
+        function ehGestorNoForm() {
+            if (document.getElementById('editRole').value === 'gestor') return true;
+            return [...document.querySelectorAll('.chk-perfil:checked')].some(c => c.value === 'gestor');
+        }
+
+        function atualizarSecaoGestor() {
+            const mostra = ehGestorNoForm() ? 'block' : 'none';
+            document.getElementById('gestorAtuacoesSection').style.display = mostra;
+            document.getElementById('gestorPostosSection').style.display = mostra;
+        }
+
+        document.getElementById('editRole').addEventListener('change', atualizarSecaoGestor);
+        document.querySelectorAll('.chk-perfil').forEach(chk =>
+            chk.addEventListener('change', atualizarSecaoGestor)
+        );
+
+        async function carregarCheckboxesGestor(colecao, boxId, classe, selecionadas) {
+            const box = document.getElementById(boxId);
+            box.innerHTML = 'Carregando...';
+            try {
+                let snap;
+                try {
+                    snap = await getDocs(query(collection(db, colecao), orderBy('nome', 'asc')));
+                } catch {
+                    snap = await getDocs(collection(db, colecao));
+                }
+                const nomes = snap.docs.map(d => d.data().nome).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+                box.innerHTML = nomes.length > 0
+                    ? nomes.map(nome => `
+                        <label style="display:flex;align-items:center;gap:0.4rem;cursor:pointer;font-size:14px">
+                            <input type="checkbox" class="${classe}" value="${nome}" ${selecionadas.includes(nome) ? 'checked' : ''}> ${nome}
+                        </label>`).join('')
+                    : '<span style="color:var(--text-secondary);font-size:13px">Nada cadastrado</span>';
+            } catch (err) {
+                box.innerHTML = '<span style="color:var(--text-secondary);font-size:13px">Erro ao carregar</span>';
+                console.error(`Erro ao carregar ${colecao}:`, err);
+            }
+        }
 
         function renderAssinaturaAtual() {
             const user = allUsers.find(u => u.id === currentEditId);
@@ -679,12 +737,16 @@
 
             try {
                 const perfis = [...document.querySelectorAll('.chk-perfil:checked')].map(c => c.value);
+                const gestorAtuacoes = [...document.querySelectorAll('.chk-gestor-atuacao:checked')].map(c => c.value);
+                const gestorPostos = [...document.querySelectorAll('.chk-gestor-posto:checked')].map(c => c.value);
                 await updateDoc(doc(db, 'users', currentEditId), {
                     fullName: document.getElementById('editName').value,
                     role: newRole,
                     perfis: perfis.length > 0 ? perfis : [newRole],
                     cpf: document.getElementById('editCpf').value,
                     phone: document.getElementById('editPhone').value,
+                    gestorAtuacoes,
+                    gestorPostos,
                     updatedAt: serverTimestamp()
                 });
 
