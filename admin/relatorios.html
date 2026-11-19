@@ -395,6 +395,7 @@
 
             <div class="report-tabs">
                 <button class="tab-btn active" data-tab="inscricoes">Inscrições</button>
+                <button class="tab-btn" data-tab="pendentes">Não Inscritos</button>
                 <button class="tab-btn" data-tab="cursos">Cursos</button>
                 <button class="tab-btn" data-tab="presenca">Presença</button>
                 <button class="tab-btn" data-tab="usuarios">Usuários</button>
@@ -482,6 +483,77 @@
                         </thead>
                         <tbody id="inscricoesList">
                             <tr><td colspan="4" style="text-align:center;color:var(--text-secondary)">Carregando...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Relatório: Não Inscritos (Funcionários Autorizados sem inscrição no curso) -->
+            <div class="report-panel" id="panel-pendentes">
+                <div class="summary-grid" id="pendentesSummary">
+                    <div class="summary-card">
+                        <div class="summary-num" id="pendTotal">—</div>
+                        <div class="summary-label">Total</div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-num" id="pendCadastrados" style="color: #3b82f6;">—</div>
+                        <div class="summary-label">Já Cadastrados</div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-num" id="pendAguardando" style="color: #ef4444;">—</div>
+                        <div class="summary-label">Aguardando Cadastro</div>
+                    </div>
+                </div>
+
+                <div class="insc-filters">
+                    <select id="pendCursoFiltro">
+                        <option value="">Selecione um curso...</option>
+                    </select>
+                    <input type="text" id="pendBusca" placeholder="Buscar por nome ou CPF...">
+                    <select id="pendCadastroFiltro">
+                        <option value="">Cadastrado e Aguardando</option>
+                        <option value="cadastrado">Só Cadastrados</option>
+                        <option value="aguardando">Só Aguardando</option>
+                    </select>
+                    <select id="pendEmpresaFiltro">
+                        <option value="">Todas as Empresas</option>
+                    </select>
+                    <select id="pendEquipeFiltro">
+                        <option value="">Todas as Equipes</option>
+                    </select>
+                    <select id="pendAtuacaoFiltro">
+                        <option value="">Todas as Atuações</option>
+                    </select>
+                    <select id="pendPostoFiltro">
+                        <option value="">Todos os Postos</option>
+                    </select>
+                </div>
+                <div class="export-bar">
+                    <button class="btn-export-pdf" id="btnExportPendentes">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                        Exportar PDF
+                    </button>
+                    <button class="btn-export-xlsx" id="btnExportPendentesExcel">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+                        Exportar Excel
+                    </button>
+                </div>
+
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Nome</th>
+                                <th>CPF</th>
+                                <th>Empresa</th>
+                                <th>Equipe</th>
+                                <th>Atuação</th>
+                                <th>Posto</th>
+                                <th>Cadastro</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pendentesList">
+                            <tr><td colspan="7" style="text-align:center;color:var(--text-secondary)">Selecione um curso</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -822,6 +894,7 @@
     <script type="module">
         import { handleLogout } from '../assets/js/auth.js';
         import { toggleSidebar } from '../assets/js/ui-shell.js';
+        import { formatCPF } from '../assets/js/utils.js';
         import { auth, db } from '../firebase-config.js';
         import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js';
         import {
@@ -866,10 +939,12 @@
                 loadEmpresaReport(),
                 loadComplianceReport(),
                 loadAvaliacoesReport(),
+                loadFuncionariosAutorizados(),
                 carregarFiltrosAuxiliares()
             ]);
             popularCursoFiltroPresenca();
             popularCursoFiltroInscricoes();
+            popularCursoFiltroPendentes();
             popularDashPdfSelect();
         }
 
@@ -889,6 +964,20 @@
                     sel.appendChild(opt);
                 });
             document.getElementById('inscCursoFiltro').addEventListener('change', renderInscricoes);
+        }
+
+        function popularCursoFiltroPendentes() {
+            const sel = document.getElementById('pendCursoFiltro');
+            todosCursosReport
+                .slice()
+                .sort((a, b) => (a.titulo || '').localeCompare(b.titulo || '', 'pt-BR'))
+                .forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = `${iconStatusCurso(c.status)} ${c.titulo}`;
+                    sel.appendChild(opt);
+                });
+            document.getElementById('pendCursoFiltro').addEventListener('change', renderPendentes);
         }
 
         // ── Dash PDF: dashboard resumido de um curso, pra mandar pro gerente ──
@@ -1126,10 +1215,10 @@
                     nomesDe('atuacoes'),
                     nomesDe('postosAtuacao')
                 ]);
-                popular(['inscEmpresaFiltro', 'userEmpresaFiltro'], empresas);
-                popular(['inscEquipeFiltro',  'userEquipeFiltro'],  equipes);
-                popular(['inscAtuacaoFiltro', 'userAtuacaoFiltro'], atuacoes);
-                popular(['inscPostoFiltro',   'userPostoFiltro'],   postos);
+                popular(['inscEmpresaFiltro', 'userEmpresaFiltro', 'pendEmpresaFiltro'], empresas);
+                popular(['inscEquipeFiltro',  'userEquipeFiltro',  'pendEquipeFiltro'],  equipes);
+                popular(['inscAtuacaoFiltro', 'userAtuacaoFiltro', 'pendAtuacaoFiltro'], atuacoes);
+                popular(['inscPostoFiltro',   'userPostoFiltro',   'pendPostoFiltro'],   postos);
             } catch (err) {
                 console.error('Erro ao carregar filtros auxiliares:', err);
             }
@@ -1383,6 +1472,155 @@
                 console.error('Erro inscrições:', err);
             }
         }
+
+        // ── Relatório: Não Inscritos ────────────────────────────────────
+
+        let todosFuncionariosAutorizados = [];
+
+        async function loadFuncionariosAutorizados() {
+            try {
+                const [autSnap, usersSnap] = await Promise.all([
+                    getDocs(collection(db, 'funcionariosAutorizados')),
+                    getDocs(collection(db, 'users'))
+                ]);
+
+                const usersByCpf = new Map();
+                usersSnap.forEach(d => {
+                    const u = d.data();
+                    if (u.cpf) usersByCpf.set(u.cpf, u);
+                });
+
+                todosFuncionariosAutorizados = [];
+                autSnap.forEach(d => {
+                    const item = d.data();
+                    if (item.ativo === false) return;
+                    const userVinculado = usersByCpf.get(d.id);
+                    todosFuncionariosAutorizados.push({
+                        cpf: d.id,
+                        nome: item.nome || '—',
+                        empresa: userVinculado?.empresa ?? item.empresa ?? '—',
+                        equipe: userVinculado?.equipe ?? item.equipe ?? '—',
+                        atuacao: userVinculado?.atuacao ?? item.atuacao ?? '—',
+                        posto: userVinculado?.postoAtuacao ?? '—',
+                        cadastrado: !!userVinculado,
+                        uid: userVinculado?.uid ?? null
+                    });
+                });
+
+                document.getElementById('pendBusca').addEventListener('input', renderPendentes);
+                document.getElementById('pendCadastroFiltro').addEventListener('change', renderPendentes);
+                document.getElementById('pendEmpresaFiltro').addEventListener('change', renderPendentes);
+                document.getElementById('pendEquipeFiltro').addEventListener('change', renderPendentes);
+                document.getElementById('pendAtuacaoFiltro').addEventListener('change', renderPendentes);
+                document.getElementById('pendPostoFiltro').addEventListener('change', renderPendentes);
+            } catch (err) {
+                console.error('Erro ao carregar funcionários autorizados:', err);
+            }
+        }
+
+        function getPendentesFiltrados() {
+            const cursoId = document.getElementById('pendCursoFiltro').value;
+            if (!cursoId) return [];
+
+            const inscritosUids = new Set(
+                todasInscricoes.filter(i => i.cursoId === cursoId).map(i => i.candidatoId)
+            );
+
+            const busca    = document.getElementById('pendBusca').value.toLowerCase();
+            const cadastro = document.getElementById('pendCadastroFiltro').value;
+            const empresa  = document.getElementById('pendEmpresaFiltro').value;
+            const equipe   = document.getElementById('pendEquipeFiltro').value;
+            const atuacao  = document.getElementById('pendAtuacaoFiltro').value;
+            const posto    = document.getElementById('pendPostoFiltro').value;
+
+            return todosFuncionariosAutorizados.filter(f => {
+                if (f.uid && inscritosUids.has(f.uid)) return false;
+
+                const buscaOk    = !busca    || f.nome.toLowerCase().includes(busca) || f.cpf.includes(busca);
+                const cadastroOk = !cadastro || (cadastro === 'cadastrado' ? f.cadastrado : !f.cadastrado);
+                const empresaOk  = !empresa  || f.empresa === empresa;
+                const equipeOk   = !equipe   || f.equipe === equipe;
+                const atuacaoOk  = !atuacao  || f.atuacao === atuacao;
+                const postoOk    = !posto    || f.posto === posto;
+                return buscaOk && cadastroOk && empresaOk && equipeOk && atuacaoOk && postoOk;
+            });
+        }
+
+        function renderResumoPendentes(lista) {
+            const cadastrados = lista.filter(f => f.cadastrado).length;
+            document.getElementById('pendTotal').textContent = lista.length;
+            document.getElementById('pendCadastrados').textContent = cadastrados;
+            document.getElementById('pendAguardando').textContent = lista.length - cadastrados;
+        }
+
+        function renderPendentes() {
+            const cursoId = document.getElementById('pendCursoFiltro').value;
+            if (!cursoId) {
+                renderResumoPendentes([]);
+                document.getElementById('pendentesList').innerHTML =
+                    '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary)">Selecione um curso</td></tr>';
+                return;
+            }
+
+            const filtrados = getPendentesFiltrados();
+            renderResumoPendentes(filtrados);
+            const tbody = document.getElementById('pendentesList');
+            tbody.innerHTML = filtrados.length > 0
+                ? filtrados
+                    .slice()
+                    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+                    .map(f => `
+                    <tr>
+                        <td>${f.cadastrado ? '' : '❌ '}${f.nome}</td>
+                        <td>${formatCPF(f.cpf)}</td>
+                        <td>${f.empresa || '—'}</td>
+                        <td>${f.equipe || '—'}</td>
+                        <td>${f.atuacao || '—'}</td>
+                        <td>${f.posto || '—'}</td>
+                        <td>${f.cadastrado ? '<span class="status-badge status-apto">Cadastrado</span>' : '<span class="status-badge status-rejeitada">Aguardando</span>'}</td>
+                    </tr>`).join('')
+                : '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary);padding:2rem">Nenhum pendente encontrado</td></tr>';
+        }
+
+        document.getElementById('btnExportPendentes').addEventListener('click', () => {
+            const btn = document.getElementById('btnExportPendentes');
+            if (!document.getElementById('pendCursoFiltro').value) return;
+            btnLoading(btn, true);
+            try {
+                const cursoNome = todosCursosReport.find(c => c.id === document.getElementById('pendCursoFiltro').value)?.titulo || '';
+                const filtrados = getPendentesFiltrados()
+                    .slice()
+                    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                pdfHeader(pdf, 'Não Inscritos', `Curso: ${cursoNome}`);
+                pdfTable(pdf,
+                    ['#', 'Nome', 'CPF', 'Empresa', 'Equipe', 'Atuação', 'Posto', 'Cadastro'],
+                    filtrados.map((f, idx) => [idx + 1, f.nome, formatCPF(f.cpf), f.empresa, f.equipe, f.atuacao, f.posto, f.cadastrado ? 'Cadastrado' : 'Aguardando'])
+                );
+                pdfFooter(pdf);
+                pdf.save(`nao-inscritos_${new Date().toLocaleDateString('pt-BR').replace(/\//g,'-')}.pdf`);
+            } catch (e) { console.error(e); }
+            finally { btnLoading(btn, false); }
+        });
+
+        document.getElementById('btnExportPendentesExcel').addEventListener('click', () => {
+            const btn = document.getElementById('btnExportPendentesExcel');
+            if (!document.getElementById('pendCursoFiltro').value) return;
+            btnLoadingXlsx(btn, true);
+            try {
+                const filtrados = getPendentesFiltrados()
+                    .slice()
+                    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+                exportarExcel(
+                    `nao-inscritos_${new Date().toLocaleDateString('pt-BR').replace(/\//g,'-')}.xlsx`,
+                    'Não Inscritos',
+                    ['#', 'Nome', 'CPF', 'Empresa', 'Equipe', 'Atuação', 'Posto', 'Cadastro'],
+                    filtrados.map((f, idx) => [idx + 1, f.nome, formatCPF(f.cpf), f.empresa, f.equipe, f.atuacao, f.posto, f.cadastrado ? 'Cadastrado' : 'Aguardando'])
+                );
+            } catch (e) { console.error(e); }
+            finally { btnLoadingXlsx(btn, false); }
+        });
 
         function taxaCor(pct) {
             return pct >= 80 ? '#22c55e' : pct >= 50 ? '#f59e0b' : '#ef4444';
