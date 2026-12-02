@@ -890,6 +890,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 
     <script type="module">
         import { handleLogout } from '../assets/js/auth.js';
@@ -1022,164 +1023,372 @@
             }
         });
 
-        function imgToBase64(url) {
-            return new Promise((resolve, reject) => {
-                const img = new Image();
-                img.crossOrigin = 'anonymous';
-                img.onload = () => {
-                    const c = document.createElement('canvas');
-                    c.width = img.width; c.height = img.height;
-                    c.getContext('2d').drawImage(img, 0, 0);
-                    resolve(c.toDataURL('image/png'));
-                };
-                img.onerror = reject;
-                img.src = url;
-            });
+        function getDiasPresencaCurso(cursoId) {
+            const dias = new Set();
+            todasInscricoes
+                .filter(i => i.cursoId === cursoId && i.status !== 'rejeitada')
+                .forEach(i => (i.presencas || []).forEach(d => dias.add(d)));
+            return [...dias].sort();
         }
 
-        function getAtuacaoBreakdown(cursoId) {
+        function getAtuacaoPorDia(cursoId, dias) {
             const porAtuacao = {};
             todasInscricoes
-                .filter(i => i.cursoId === cursoId)
+                .filter(i => i.cursoId === cursoId && i.status !== 'rejeitada')
                 .forEach(i => {
                     const at = i._atuacao || '—';
-                    if (!porAtuacao[at]) porAtuacao[at] = { total: 0, concluidos: 0, faltas: 0 };
-                    if (i.status !== 'rejeitada') porAtuacao[at].total++;
-                    if (i.status === 'concluido') porAtuacao[at].concluidos++;
-                    if (i.status === 'falta') porAtuacao[at].faltas++;
+                    if (!porAtuacao[at]) porAtuacao[at] = { porDia: dias.map(() => 0), total: 0 };
+                    (i.presencas || []).forEach(d => {
+                        const idx = dias.indexOf(d);
+                        if (idx >= 0) { porAtuacao[at].porDia[idx]++; porAtuacao[at].total++; }
+                    });
                 });
             return Object.entries(porAtuacao)
-                .map(([atuacao, d]) => ({
-                    atuacao, ...d,
-                    pct: d.total > 0 ? Math.round((d.concluidos / d.total) * 100) : 0
-                }))
+                .map(([atuacao, d]) => ({ atuacao, ...d }))
+                .filter(a => a.total > 0)
                 .sort((a, b) => a.atuacao.localeCompare(b.atuacao, 'pt-BR'));
         }
 
-        function getStatusBreakdown(cursoId) {
-            const cnt = { apto: 0, concluido: 0, falta: 0, pendente: 0 };
-            todasInscricoes
-                .filter(i => i.cursoId === cursoId)
-                .forEach(i => { if (cnt[i.status] !== undefined) cnt[i.status]++; });
-            return cnt;
+        function formatarDiaCurto(iso) {
+            const [, m, d] = iso.split('-');
+            return `${d}/${m}`;
+        }
+
+        function formatarPeriodoExtenso(dias) {
+            if (!dias.length) return '—';
+            const mesesDoAno = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+            const datas = dias.map(iso => {
+                const [y, m, d] = iso.split('-').map(Number);
+                return new Date(y, m - 1, d);
+            });
+            const mesmoMesAno = datas.every(dt => dt.getMonth() === datas[0].getMonth() && dt.getFullYear() === datas[0].getFullYear());
+            if (mesmoMesAno) {
+                const numeros = datas.map(dt => dt.getDate());
+                const txt = numeros.length === 1 ? `${numeros[0]}`
+                    : numeros.length === 2 ? `${numeros[0]} e ${numeros[1]}`
+                    : `${numeros.slice(0, -1).join(', ')} e ${numeros[numeros.length - 1]}`;
+                return `${txt} de ${mesesDoAno[datas[0].getMonth()]} de ${datas[0].getFullYear()}`;
+            }
+            const fmt = dt => dt.toLocaleDateString('pt-BR');
+            return `${fmt(datas[0])} – ${fmt(datas[datas.length - 1])}`;
+        }
+
+        const DPDF_CORES_DIA = ['#8a1d29', '#e0263b', '#c0392b', '#9b2338', '#ff6b5e'];
+
+        function ensureDashPdfStyles() {
+            if (document.getElementById('dashPdfStyles')) return;
+            const style = document.createElement('style');
+            style.id = 'dashPdfStyles';
+            style.textContent = `
+                .dpdf-sheet {
+                    position: fixed; left: -99999px; top: 0; width: 1600px;
+                    background: #121214; color: #f4f1ee;
+                    font-family: var(--font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif);
+                }
+                .dpdf-banner {
+                    background: linear-gradient(120deg, #15151a 0%, #1c1013 55%, #2a0d12 100%);
+                    border-bottom: 3px solid #e0263b; padding: 36px 48px;
+                    display: flex; align-items: center; justify-content: space-between; gap: 24px;
+                }
+                .dpdf-banner h1 { font-size: 30px; font-weight: 700; margin: 0 0 12px 0; letter-spacing: 0.01em; line-height: 1.25; }
+                .dpdf-periodo {
+                    display: inline-block; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+                    color: #9a9aa3; font-size: 15px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
+                    padding: 7px 16px; border-radius: 999px;
+                }
+                .dpdf-crest {
+                    flex-shrink: 0; width: 110px; height: 110px; border-radius: 18px; background: #1b1b1f;
+                    border: 1px solid #2d2d33; display: flex; align-items: center; justify-content: center; overflow: hidden;
+                }
+                .dpdf-crest img { width: 100%; height: 100%; object-fit: contain; padding: 12px; }
+                .dpdf-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; padding: 28px 48px 12px; }
+                .dpdf-kpi { background: #1b1b1f; border: 1px solid #2d2d33; border-radius: 12px; padding: 22px 12px; text-align: center; }
+                .dpdf-kpi.destaque { background: linear-gradient(160deg, #1a0b0e 0%, #2b0d12 100%); border-color: #7a1420; }
+                .dpdf-kpi-value { font-size: 40px; font-weight: 700; line-height: 1.1; }
+                .dpdf-kpi.destaque .dpdf-kpi-value { color: #e0263b; }
+                .dpdf-kpi-label { font-size: 14px; color: #9a9aa3; margin-top: 8px; letter-spacing: 0.01em; }
+                .dpdf-panels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; padding: 28px 48px 40px; }
+                .dpdf-panel { background: #1b1b1f; border: 1px solid #2d2d33; border-radius: 12px; padding: 20px 22px 24px; min-width: 0; }
+                .dpdf-panel h2 { font-size: 17px; font-weight: 600; margin: 0 0 18px 0; }
+                .dpdf-sem-dados { color: #6b6b73; font-size: 14px; text-align: center; padding: 40px 0; }
+                .dpdf-bars-dia { display: flex; align-items: flex-end; justify-content: center; gap: 32px; height: 280px; padding-top: 20px; }
+                .dpdf-bar-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; width: 90px; }
+                .dpdf-bar-val { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+                .dpdf-bar { width: 100%; border-radius: 6px 6px 0 0; }
+                .dpdf-bar-label { font-size: 13px; color: #9a9aa3; margin-top: 10px; }
+                .dpdf-legend { display: flex; gap: 18px; margin-bottom: 14px; flex-wrap: wrap; }
+                .dpdf-legend-item { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #9a9aa3; }
+                .dpdf-legend-swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+                .dpdf-bars-grupo { display: flex; align-items: flex-end; justify-content: space-between; height: 234px; gap: 8px; }
+                .dpdf-grupo { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; flex: 1; min-width: 0; }
+                .dpdf-grupo-bars { display: flex; align-items: flex-end; gap: 3px; height: 100%; }
+                .dpdf-grupo-bars .dpdf-bar { width: 18px; border-radius: 3px 3px 0 0; }
+                .dpdf-grupo-label { font-size: 11px; color: #9a9aa3; margin-top: 8px; text-align: center; line-height: 1.2; }
+                .dpdf-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+                .dpdf-table th {
+                    text-align: center; color: #e0263b; font-weight: 700; font-size: 12px; text-transform: uppercase;
+                    letter-spacing: 0.02em; padding: 8px 5px; border-bottom: 1px solid #2d2d33;
+                }
+                .dpdf-table th:first-child { text-align: left; }
+                .dpdf-table td { text-align: center; padding: 8px 5px; border-bottom: 1px solid #2d2d33; }
+                .dpdf-table td:first-child { text-align: left; color: #9a9aa3; }
+                .dpdf-table tr:last-child td { font-weight: 700; color: #f4f1ee; background: #202024; border-bottom: none; }
+                .dpdf-table tr:last-child td:first-child { color: #e0263b; }
+                .dpdf-footer { padding: 0 48px 30px; font-size: 13px; color: #9a9aa3; border-top: 1px solid #2d2d33; margin-top: -10px; padding-top: 18px; }
+            `;
+            document.head.appendChild(style);
+        }
+
+        function construirDashPdfContainer({ titulo, periodo, kpis, dias, porDiaTotais, atuacaoBreakdown, totalRegistros }) {
+            const sheet = document.createElement('div');
+            sheet.className = 'dpdf-sheet';
+
+            const banner = document.createElement('div');
+            banner.className = 'dpdf-banner';
+            const bannerText = document.createElement('div');
+            const h1 = document.createElement('h1');
+            h1.textContent = titulo;
+            const periodoPill = document.createElement('span');
+            periodoPill.className = 'dpdf-periodo';
+            periodoPill.textContent = periodo;
+            bannerText.appendChild(h1);
+            bannerText.appendChild(periodoPill);
+            const crest = document.createElement('div');
+            crest.className = 'dpdf-crest';
+            const logoImg = document.createElement('img');
+            logoImg.src = '../assets/img/t35logo.png';
+            logoImg.alt = 'T35 Academy';
+            crest.appendChild(logoImg);
+            banner.appendChild(bannerText);
+            banner.appendChild(crest);
+            sheet.appendChild(banner);
+
+            const kpisEl = document.createElement('div');
+            kpisEl.className = 'dpdf-kpis';
+            kpis.forEach(k => {
+                const kpiEl = document.createElement('div');
+                kpiEl.className = 'dpdf-kpi' + (k.destaque ? ' destaque' : '');
+                const val = document.createElement('div');
+                val.className = 'dpdf-kpi-value';
+                val.textContent = String(k.valor);
+                const label = document.createElement('div');
+                label.className = 'dpdf-kpi-label';
+                label.textContent = k.label;
+                kpiEl.appendChild(val);
+                kpiEl.appendChild(label);
+                kpisEl.appendChild(kpiEl);
+            });
+            sheet.appendChild(kpisEl);
+
+            const panels = document.createElement('div');
+            panels.className = 'dpdf-panels';
+
+            // Painel 1: barras por dia
+            const panel1 = document.createElement('div');
+            panel1.className = 'dpdf-panel';
+            const h2a = document.createElement('h2');
+            h2a.textContent = 'Participantes por Dia';
+            panel1.appendChild(h2a);
+            if (dias.length === 0) {
+                const vazio1 = document.createElement('div');
+                vazio1.className = 'dpdf-sem-dados';
+                vazio1.textContent = 'Sem registros de presença';
+                panel1.appendChild(vazio1);
+            } else {
+                const barsDia = document.createElement('div');
+                barsDia.className = 'dpdf-bars-dia';
+                const maxVal1 = Math.max(1, ...porDiaTotais);
+                dias.forEach((d, i) => {
+                    const col = document.createElement('div');
+                    col.className = 'dpdf-bar-col';
+                    const val = document.createElement('div');
+                    val.className = 'dpdf-bar-val';
+                    val.textContent = String(porDiaTotais[i]);
+                    const bar = document.createElement('div');
+                    bar.className = 'dpdf-bar';
+                    bar.style.height = Math.max((porDiaTotais[i] / maxVal1) * 100, 2) + '%';
+                    bar.style.background = DPDF_CORES_DIA[i % DPDF_CORES_DIA.length];
+                    const label = document.createElement('div');
+                    label.className = 'dpdf-bar-label';
+                    label.textContent = formatarDiaCurto(d);
+                    col.appendChild(val);
+                    col.appendChild(bar);
+                    col.appendChild(label);
+                    barsDia.appendChild(col);
+                });
+                panel1.appendChild(barsDia);
+            }
+            panels.appendChild(panel1);
+
+            // Painel 2: barras agrupadas por área + dia
+            const panel2 = document.createElement('div');
+            panel2.className = 'dpdf-panel';
+            const h2b = document.createElement('h2');
+            h2b.textContent = 'Participantes por Área e Dia';
+            panel2.appendChild(h2b);
+            if (dias.length > 0) {
+                const legend = document.createElement('div');
+                legend.className = 'dpdf-legend';
+                dias.forEach((d, i) => {
+                    const item = document.createElement('div');
+                    item.className = 'dpdf-legend-item';
+                    const swatch = document.createElement('span');
+                    swatch.className = 'dpdf-legend-swatch';
+                    swatch.style.background = DPDF_CORES_DIA[i % DPDF_CORES_DIA.length];
+                    item.appendChild(swatch);
+                    item.appendChild(document.createTextNode(formatarDiaCurto(d)));
+                    legend.appendChild(item);
+                });
+                panel2.appendChild(legend);
+            }
+            if (atuacaoBreakdown.length === 0) {
+                const vazio2 = document.createElement('div');
+                vazio2.className = 'dpdf-sem-dados';
+                vazio2.textContent = 'Sem registros de presença';
+                panel2.appendChild(vazio2);
+            } else {
+                const barsGrupo = document.createElement('div');
+                barsGrupo.className = 'dpdf-bars-grupo';
+                const maxVal2 = Math.max(1, ...atuacaoBreakdown.flatMap(a => a.porDia));
+                atuacaoBreakdown.forEach(a => {
+                    const grupo = document.createElement('div');
+                    grupo.className = 'dpdf-grupo';
+                    const grupoBars = document.createElement('div');
+                    grupoBars.className = 'dpdf-grupo-bars';
+                    a.porDia.forEach((val, di) => {
+                        const bar = document.createElement('div');
+                        bar.className = 'dpdf-bar';
+                        bar.style.height = Math.max((val / maxVal2) * 100, 2) + '%';
+                        bar.style.background = DPDF_CORES_DIA[di % DPDF_CORES_DIA.length];
+                        grupoBars.appendChild(bar);
+                    });
+                    const label = document.createElement('div');
+                    label.className = 'dpdf-grupo-label';
+                    label.textContent = a.atuacao;
+                    grupo.appendChild(grupoBars);
+                    grupo.appendChild(label);
+                    barsGrupo.appendChild(grupo);
+                });
+                panel2.appendChild(barsGrupo);
+            }
+            panels.appendChild(panel2);
+
+            // Painel 3: tabela de detalhamento
+            const panel3 = document.createElement('div');
+            panel3.className = 'dpdf-panel';
+            const h2c = document.createElement('h2');
+            h2c.textContent = 'Detalhamento por Área';
+            panel3.appendChild(h2c);
+            if (atuacaoBreakdown.length === 0) {
+                const vazio3 = document.createElement('div');
+                vazio3.className = 'dpdf-sem-dados';
+                vazio3.textContent = 'Sem registros de presença';
+                panel3.appendChild(vazio3);
+            } else {
+                const table = document.createElement('table');
+                table.className = 'dpdf-table';
+                const thead = document.createElement('thead');
+                const trHead = document.createElement('tr');
+                ['Área', ...dias.map(formatarDiaCurto), 'Total'].forEach(txt => {
+                    const th = document.createElement('th');
+                    th.textContent = txt;
+                    trHead.appendChild(th);
+                });
+                thead.appendChild(trHead);
+                table.appendChild(thead);
+                const tbody = document.createElement('tbody');
+                atuacaoBreakdown.forEach(a => {
+                    const tr = document.createElement('tr');
+                    [a.atuacao, ...a.porDia, a.total].forEach(txt => {
+                        const td = document.createElement('td');
+                        td.textContent = String(txt);
+                        tr.appendChild(td);
+                    });
+                    tbody.appendChild(tr);
+                });
+                const totaisPorDia = dias.map((_, i) => atuacaoBreakdown.reduce((s, a) => s + a.porDia[i], 0));
+                const trTotal = document.createElement('tr');
+                ['Total', ...totaisPorDia, totalRegistros].forEach(txt => {
+                    const td = document.createElement('td');
+                    td.textContent = String(txt);
+                    trTotal.appendChild(td);
+                });
+                tbody.appendChild(trTotal);
+                table.appendChild(tbody);
+                panel3.appendChild(table);
+            }
+            panels.appendChild(panel3);
+
+            sheet.appendChild(panels);
+
+            const footer = document.createElement('div');
+            footer.className = 'dpdf-footer';
+            footer.textContent = `${totalRegistros} registros de presença. Participantes presentes em mais de um dia são contabilizados em cada data respectiva.`;
+            sheet.appendChild(footer);
+
+            return sheet;
         }
 
         async function gerarDashPdfCurso(cursoId) {
             const curso = todosCursosReport.find(c => c.id === cursoId);
             if (!curso) return;
 
-            const totalAcademy = todosUsuariosReport.filter(u => u.role === 'candidato').length;
-            const concluidos = curso._dados.concluidos;
-            const faltas = curso._dados.faltas;
-            const breakdown = getAtuacaoBreakdown(cursoId);
+            const dias = getDiasPresencaCurso(cursoId);
+            const inscricoesCurso = todasInscricoes.filter(i => i.cursoId === cursoId && i.status !== 'rejeitada');
+            const inscritos = inscricoesCurso.length;
+            const participantesUnicos = inscricoesCurso.filter(i => (i.presencas || []).length > 0).length;
+            const presentesTodosDias = dias.length > 0
+                ? inscricoesCurso.filter(i => (i.presencas || []).length >= dias.length).length
+                : 0;
+            const ausentes = inscritos - participantesUnicos;
+            const taxaParticipacao = inscritos > 0 ? Math.round((participantesUnicos / inscritos) * 100) : 0;
 
-            const fmt = d => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-            const ini = curso.dataInicio?.toDate ? curso.dataInicio.toDate() : (curso.dataInicio ? new Date(curso.dataInicio) : null);
-            const fim = curso.dataFim?.toDate ? curso.dataFim.toDate() : (curso.dataFim ? new Date(curso.dataFim) : null);
-            const periodo = (ini && fim) ? `${fmt(ini)} – ${fmt(fim)}` : '—';
+            const porDiaTotais = dias.map(d => inscricoesCurso.filter(i => (i.presencas || []).includes(d)).length);
+            const atuacaoBreakdown = getAtuacaoPorDia(cursoId, dias);
+            const totalRegistros = porDiaTotais.reduce((a, b) => a + b, 0);
 
-            let logoB64 = '';
-            try { logoB64 = await imgToBase64('../assets/img/t35logo.png'); } catch (_) {}
+            const labelTodosDias = dias.length === 0 ? 'Presentes'
+                : dias.length === 1 ? 'Presentes no Dia'
+                : dias.length === 2 ? 'Presentes nos Dois Dias'
+                : `Presentes nos ${dias.length} Dias`;
 
-            const { jsPDF } = window.jspdf;
-            const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-            pdfHeader(pdf, 'Dashboard do Curso', `${curso.titulo}   ·   Instrutor: ${curso.instrutor || '—'}   ·   Período: ${periodo}`, false);
-            if (logoB64) pdf.addImage(logoB64, 'PNG', 263, 4, 20, 20);
+            ensureDashPdfStyles();
 
-            const cards = [
-                { label: 'Total de Alunos no Academy', value: totalAcademy, color: [245, 158, 11] },
-                { label: 'Concluídos',                 value: concluidos,   color: [59, 130, 246]  },
-                { label: 'Faltas',                      value: faltas,       color: [168, 85, 247]  },
-            ];
-
-            const marginX = 14, gap = 7, cols = 3;
-            const cardW = (297 - marginX * 2 - gap * (cols - 1)) / cols;
-            const cardH = 40;
-            const startY = 38;
-
-            cards.forEach((card, i) => {
-                const x = marginX + i * (cardW + gap);
-
-                pdf.setFillColor(248, 250, 252);
-                pdf.setDrawColor(226, 232, 240);
-                pdf.roundedRect(x, startY, cardW, cardH, 3, 3, 'FD');
-
-                pdf.setTextColor(card.color[0], card.color[1], card.color[2]);
-                pdf.setFont('helvetica', 'bold');
-                pdf.setFontSize(26);
-                pdf.text(String(card.value), x + cardW / 2, startY + cardH / 2, { align: 'center' });
-
-                pdf.setTextColor(100, 116, 139);
-                pdf.setFont('helvetica', 'normal');
-                pdf.setFontSize(10);
-                pdf.text(card.label, x + cardW / 2, startY + cardH - 8, { align: 'center' });
+            const container = construirDashPdfContainer({
+                titulo: curso.titulo,
+                periodo: formatarPeriodoExtenso(dias),
+                kpis: [
+                    { valor: inscritos, label: 'Inscritos' },
+                    { valor: participantesUnicos, label: 'Participantes Únicos' },
+                    { valor: presentesTodosDias, label: labelTodosDias },
+                    { valor: ausentes, label: 'Ausentes' },
+                    { valor: taxaParticipacao + '%', label: 'Taxa de Participação', destaque: true },
+                ],
+                dias, porDiaTotais, atuacaoBreakdown, totalRegistros
             });
 
-            pdf.setTextColor(30, 41, 59);
-            pdf.setFont('helvetica', 'bold');
-            pdf.setFontSize(12);
-            pdf.text('Por Atuação', marginX, startY + cardH + 12);
-
-            pdf.autoTable({
-                startY: startY + cardH + 16,
-                head: [['Atuação', 'Total', 'Concluídos', 'Faltas', '% Conclusão']],
-                body: breakdown.map(b => [b.atuacao, b.total, b.concluidos, b.faltas, b.pct + '%']),
-                styles: { fontSize: 9, cellPadding: 4, textColor: [30, 41, 59] },
-                headStyles: { fillColor: [15, 23, 42], textColor: [245, 158, 11], fontStyle: 'bold' },
-                alternateRowStyles: { fillColor: [248, 250, 252] },
-                columnStyles: {
-                    0: { cellWidth: 'auto' },
-                    1: { cellWidth: 40, halign: 'center' },
-                    2: { cellWidth: 40, halign: 'center' },
-                    3: { cellWidth: 40, halign: 'center' },
-                    4: { cellWidth: 40, halign: 'center' }
-                },
-                margin: { left: 14, right: 14 }
-            });
-
-            const statusCnt = getStatusBreakdown(cursoId);
-            const statusBars = [
-                { label: 'Concluídos', value: statusCnt.concluido, color: [59, 130, 246]  },
-                { label: 'Faltas',     value: statusCnt.falta,     color: [168, 85, 247]  },
-                { label: 'Pendentes',  value: statusCnt.pendente,  color: [245, 158, 11]  },
-                { label: 'Aptos',      value: statusCnt.apto,      color: [34, 197, 94]   },
-            ];
-            const maxVal = Math.max(1, ...statusBars.map(b => b.value));
-
-            let by = pdf.lastAutoTable.finalY + 12;
-            pdf.setTextColor(30, 41, 59);
-            pdf.setFont('helvetica', 'bold');
-            pdf.setFontSize(12);
-            pdf.text('Distribuição por Status', marginX, by);
-
-            by += 8;
-            const labelW = 28, barH = 6, barGap = 4;
-            const barAreaX = marginX + labelW;
-            const barAreaW = 297 - marginX - labelW - 18;
-
-            statusBars.forEach(b => {
-                pdf.setTextColor(71, 85, 105);
-                pdf.setFont('helvetica', 'normal');
-                pdf.setFontSize(9);
-                pdf.text(b.label, marginX, by + barH / 2 + 1);
-
-                pdf.setFillColor(226, 232, 240);
-                pdf.roundedRect(barAreaX, by, barAreaW, barH, 1.5, 1.5, 'F');
-
-                const w = Math.max(2, (b.value / maxVal) * barAreaW);
-                pdf.setFillColor(b.color[0], b.color[1], b.color[2]);
-                pdf.roundedRect(barAreaX, by, w, barH, 1.5, 1.5, 'F');
-
-                pdf.setTextColor(30, 41, 59);
-                pdf.setFont('helvetica', 'bold');
-                pdf.setFontSize(9);
-                pdf.text(String(b.value), barAreaX + barAreaW + 5, by + barH / 2 + 1);
-
-                by += barH + barGap;
-            });
-
-            pdfFooter(pdf);
-            pdf.save(`dashboard_${curso.titulo.replace(/\s+/g, '_')}_${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.pdf`);
+            document.body.appendChild(container);
+            try {
+                const logoImg = container.querySelector('img');
+                if (logoImg && !logoImg.complete) {
+                    await new Promise(resolve => { logoImg.onload = resolve; logoImg.onerror = resolve; });
+                }
+                const canvas = await html2canvas(container, { scale: 2, backgroundColor: '#121214' });
+                const imgData = canvas.toDataURL('image/png');
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                const pageW = pdf.internal.pageSize.getWidth();
+                const pageH = pdf.internal.pageSize.getHeight();
+                pdf.setFillColor(11, 11, 13);
+                pdf.rect(0, 0, pageW, pageH, 'F');
+                const imgRatio = canvas.height / canvas.width;
+                let w = pageW - 10, h = w * imgRatio;
+                if (h > pageH - 10) { h = pageH - 10; w = h / imgRatio; }
+                pdf.addImage(imgData, 'PNG', (pageW - w) / 2, (pageH - h) / 2, w, h);
+                pdf.save(`dashboard_${curso.titulo.replace(/\s+/g, '_')}_${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.pdf`);
+            } finally {
+                container.remove();
+            }
         }
 
         // ── Filtros de cadastro auxiliar (Empresa/Equipe/Atuação) ──────────
