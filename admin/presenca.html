@@ -573,15 +573,14 @@
                 const snap = await getDocs(collection(db, 'cursos'));
                 meusCursos = snap.docs
                     .map(d => ({ id: d.id, ...d.data() }))
-                    .filter(c =>
-                        (c.instrutor === nome || (!!email && c.instrutorEmail === email)) &&
-                        c.status === 'ativo'
-                    );
+                    .filter(c => c.instrutor === nome || (!!email && c.instrutorEmail === email));
 
                 if (meusCursos.length === 0) {
-                    listEl.innerHTML = `<div class="vazio">Nenhum curso ativo vinculado ao nome <strong>${nome}</strong></div>`;
+                    listEl.innerHTML = `<div class="vazio">Nenhum curso vinculado ao nome <strong>${nome}</strong></div>`;
                     return;
                 }
+
+                const iconStatusCurso = { ativo: '🟢', inativo: '🔴', cancelado: '🔴', concluido: '⚪' };
 
                 listEl.innerHTML = meusCursos.map(c => {
                     const ini = c.dataInicio?.toDate ? c.dataInicio.toDate() : new Date(c.dataInicio);
@@ -590,7 +589,7 @@
                     return `
                         <div class="turma-item" data-id="${c.id}">
                             <div class="turma-nome">
-                                ${c.titulo}
+                                ${iconStatusCurso[c.status] || '⚪'} ${c.titulo}
                                 ${isEad ? '<span style="display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;margin-left:6px;background:rgba(239,68,68,0.12);color:#ef4444;">🎬 EAD</span>' : ''}
                             </div>
                             <div class="turma-info">${ini.toLocaleDateString('pt-BR')} → ${fim.toLocaleDateString('pt-BR')}</div>
