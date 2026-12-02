@@ -328,10 +328,17 @@
                         Sua inscrição está mantida e você será avisado assim que houver nova data.</span>
                     </div>` : '';
 
+                // Depois da data final do curso, o autoatendimento por código fecha —
+                // qualquer ajuste de presença passa a ser manual, pelo admin (master.html).
+                const fimPresencaISO = curso.dataFim?.toDate
+                    ? curso.dataFim.toDate().toISOString().split('T')[0]
+                    : (curso.dataFim ? new Date(curso.dataFim).toISOString().split('T')[0] : null);
+                const prazoPresencaExpirado = fimPresencaISO ? hoje > fimPresencaISO : false;
+
                 // Botão de presença só para inscrições aprovadas — e nunca em curso cancelado,
                 // já que não há aula acontecendo para registrar presença.
                 let presencaHTML = '';
-                if (!cursoCancelado && (inscricao.status === 'apto' || inscricao.status === 'aprovada')) {
+                if (!cursoCancelado && !prazoPresencaExpirado && (inscricao.status === 'apto' || inscricao.status === 'aprovada')) {
                     const isEad = (curso.modalidade || 'presencial') === 'ead';
                     if (jaConfirmouHoje) {
                         presencaHTML = `<button class="btn-inscrever btn-inscrito" disabled style="margin-top:0.75rem;">
@@ -667,7 +674,16 @@
 
                 // Busca o código atualizado direto do Firestore (instrutor pode ter gerado depois do carregamento)
                 const cursoDoc = await getDoc(doc(db, 'cursos', inscricao.cursoId));
-                const codigoEsperado = cursoDoc.data()?.codigoPresenca?.toUpperCase();
+                const cursoData = cursoDoc.data();
+                const codigoEsperado = cursoData?.codigoPresenca?.toUpperCase();
+
+                const fimCurso = cursoData?.dataFim?.toDate
+                    ? cursoData.dataFim.toDate().toISOString().split('T')[0]
+                    : (cursoData?.dataFim ? new Date(cursoData.dataFim).toISOString().split('T')[0] : null);
+                if (fimCurso && new Date().toISOString().split('T')[0] > fimCurso) {
+                    erroEl.textContent = 'O prazo de autoatendimento deste curso encerrou. Fale com o administrador para registrar sua presença.';
+                    return;
+                }
 
                 if (!codigoEsperado) {
                     erroEl.textContent = 'O instrutor ainda não gerou um código para este curso.';

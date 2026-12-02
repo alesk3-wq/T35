@@ -48,6 +48,7 @@
         .turma-item.selected { border-color: var(--amber); background: rgba(255,34,51,0.08); }
         .turma-nome { font-weight: 600; color: var(--text); font-size: 13px; margin-bottom: 0.2rem; }
         .turma-info { font-size: 11px; color: var(--text-secondary); }
+        .turma-nome .badge { padding: 1px 7px; font-size: 9px; margin-left: 6px; vertical-align: middle; }
 
         /* ── Painel do código ── */
         .codigo-panel { display: none; }
@@ -499,21 +500,50 @@
             listEl.innerHTML = '<div class="vazio">Carregando instrutores...</div>';
 
             try {
-                const snap = await getDocs(collection(db, 'users'));
-                instrutoresCache = snap.docs
+                const [usersSnap, cursosSnap] = await Promise.all([
+                    getDocs(collection(db, 'users')),
+                    getDocs(collection(db, 'cursos'))
+                ]);
+
+                const usersInstrutores = usersSnap.docs
                     .map(d => d.data())
-                    .filter(u => (u.perfis || [u.role]).includes('instrutor') && u.status !== 'inativo')
-                    .sort((a, b) => (a.fullName || '').localeCompare(b.fullName || '', 'pt-BR'));
+                    .filter(u => (u.perfis || [u.role]).includes('instrutor'))
+                    .map(u => ({
+                        fullName: u.fullName || '—',
+                        email: u.email || '',
+                        inativo: u.status === 'inativo',
+                        externo: false
+                    }));
+
+                const nomesCadastrados = new Set(usersInstrutores.map(u => u.fullName));
+                const emailsCadastrados = new Set(usersInstrutores.map(u => u.email).filter(Boolean));
+
+                const nomesExternos = new Set();
+                cursosSnap.docs.forEach(d => {
+                    const nome = d.data().instrutor;
+                    const email = d.data().instrutorEmail;
+                    if (!nome || nomesCadastrados.has(nome)) return;
+                    if (email && emailsCadastrados.has(email)) return;
+                    nomesExternos.add(nome);
+                });
+
+                instrutoresCache = [
+                    ...usersInstrutores,
+                    ...[...nomesExternos].map(nome => ({ fullName: nome, email: '', inativo: false, externo: true }))
+                ].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
 
                 if (instrutoresCache.length === 0) {
-                    listEl.innerHTML = '<div class="vazio">Nenhum instrutor cadastrado</div>';
+                    listEl.innerHTML = '<div class="vazio">Nenhum instrutor encontrado</div>';
                     return;
                 }
 
                 listEl.innerHTML = instrutoresCache.map((u, idx) => `
                     <div class="turma-item" data-idx="${idx}">
-                        <div class="turma-nome">${u.fullName || '—'}</div>
-                        <div class="turma-info">${u.email || ''}</div>
+                        <div class="turma-nome">${u.fullName}
+                            ${u.externo ? '<span class="badge badge-info">Externo</span>' : ''}
+                            ${u.inativo ? '<span class="badge badge-error">Inativo</span>' : ''}
+                        </div>
+                        <div class="turma-info">${u.email || (u.externo ? 'Sem cadastro no app' : '')}</div>
                     </div>`).join('');
 
                 listEl.querySelectorAll('.turma-item').forEach(el =>
@@ -544,7 +574,7 @@
                 meusCursos = snap.docs
                     .map(d => ({ id: d.id, ...d.data() }))
                     .filter(c =>
-                        (c.instrutor === nome || c.instrutorEmail === email) &&
+                        (c.instrutor === nome || (!!email && c.instrutorEmail === email)) &&
                         c.status === 'ativo'
                     );
 
